@@ -180,6 +180,14 @@ def parse(html):
     return price, stock, src
 
 
+def diagnose(html):
+    """Muestra qué recibimos realmente de la página (para ver si es un bloqueo)."""
+    t = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
+    print(f"    [diag] tamaño HTML: {len(html)} | título: {(t.group(1).strip()[:100] if t else 'sin título')}")
+    print(f"    [diag] ¿json-ld?: {'ld+json' in html} | ¿<h1>?: {'<h1' in html.lower()} | ¿'$'?: {'$' in _plain(html)}")
+    print(f"    [diag] inicio del texto: {_plain(html)[:300]}")
+
+
 # --------------------------- Notificaciones --------------------------
 def notify(title, msg, url=""):
     sent = False
@@ -248,14 +256,18 @@ def run_once(debug=False):
         item = state.setdefault(url, {"history": []})
         item["name"], item["target"] = name, p.get("target")
 
+        html = ""
         try:
-            price, in_stock, src = parse(fetch(url))
+            html = fetch(url)
+            price, in_stock, src = parse(html)
         except Exception as e:  # noqa: BLE001
             print(f"! {name}: error al descargar ({e})")
             continue
 
         stock_txt = {True: "EN STOCK", False: "AGOTADO", None: "stock desconocido"}[in_stock]
         print(f"- {name}: {('$%.2f' % price) if price else 'precio no leído'} | {stock_txt} | {', '.join(src)}")
+        if price is None or in_stock is None:
+            diagnose(html)
         if debug:
             continue
 

@@ -9,7 +9,8 @@ Uso:
   python price_tracker.py --loop    # revisa cada CHECK_EVERY_HOURS horas sin parar
 
 Requisitos:  pip install requests
-Opcional (si Ashley bloquea las peticiones normales):  pip install playwright && playwright install chromium
+Opcional (si Ashley bloquea las peticiones normales; el flujo de GitHub ya lo instala):
+  pip install playwright && playwright install chromium
 """
 import argparse
 import json
@@ -43,7 +44,7 @@ PRODUCTS = [
 # ---------------------------- Ajustes --------------------------------
 CHECK_EVERY_HOURS = 6      # cada cuánto revisar en modo --loop
 MIN_OBSERVATIONS = 8       # lecturas mínimas antes de declarar "precio más bajo"
-USE_BROWSER = False        # True = usa Chromium (Playwright) si la página bloquea requests
+USE_BROWSER = os.getenv("USE_BROWSER", "0") == "1"  # 1 = usar siempre Chromium (si no, solo cuando requests es bloqueado)
 STATE_FILE = Path(__file__).with_name("price_history.json")
 
 # Notificaciones (configúralas como variables de entorno):
@@ -56,28 +57,48 @@ TG_CHAT = os.getenv("TG_CHAT", "")
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     "Accept-Language": "en-US,en;q=0.9",
+    "Accept-Encoding": "gzip, deflate",
+    "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-User": "?1",
 }
 
 
 # ------------------------- Descarga de página ------------------------
+def fetch_browser(url):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--disable-blink-features=AutomationControlled"])
+        ctx = browser.new_context(user_agent=HEADERS["User-Agent"], locale="en-US",
+                                  viewport={"width": 1366, "height": 900})
+        page = ctx.new_page()
+        page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        page.wait_for_timeout(4000)
+        html = page.content()
+        browser.close()
+        return html
+
+
 def fetch(url):
     if USE_BROWSER:
-        from playwright.sync_api import sync_playwright
-
-        with sync_playwright() as p:
-            browser = p.chromium.launch()
-            page = browser.new_page()
-            page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            page.wait_for_timeout(3000)
-            html = page.content()
-            browser.close()
-            return html
-    r = requests.get(url, headers=HEADERS, timeout=30)
-    r.raise_for_status()
-    return r.text
+        return fetch_browser(url)
+    try:
+        r = requests.get(url, headers=HEADERS, timeout=30)
+        r.raise_for_status()
+        return r.text
+    except requests.HTTPError as e:
+        code = e.response.status_code if e.response is not None else None
+        if code in (403, 406, 429, 503):
+            print(f"  (requests bloqueado con {code}; probando con navegador)")
+            return fetch_browser(url)
+        raise
 
 
 # ----------------------------- Lectura -------------------------------

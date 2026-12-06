@@ -34,6 +34,11 @@ jobs:
       - name: Instalar dependencias
         run: pip install requests
 
+      - name: Instalar navegador (plan B si Ashley bloquea requests)
+        run: |
+          pip install playwright
+          playwright install --with-deps chromium
+
       - name: Revisar precios
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
